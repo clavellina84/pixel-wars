@@ -14,7 +14,7 @@
 
 Two to twelve colors, one ball each. Every ball is trapped inside its own color, bounces off enemy cells and paints them as it goes. No players, no rules beyond geometry: the war runs itself, forever.
 
-The whole game is one `index.html`. No dependencies, no build step, no tracking. (`assets/` only holds the icon and the pictures on this page.)
+The whole game is one `index.html`. No dependencies, no build step, no tracking. (`sw.js` only makes it work offline, and `assets/` holds the icon and the pictures on this page.)
 
 **Try a link:** [Ink, 12 territories](https://clavellina84.github.io/pixel-wars/?wall=1&k=12&palette=ink&speed=1&drill=1) · [Neon, last color standing](https://clavellina84.github.io/pixel-wars/?wall=1&k=8&palette=neon&speed=3&eat=1) · [The classic duel](https://clavellina84.github.io/pixel-wars/?wall=1&k=2)
 
@@ -29,6 +29,10 @@ The whole game is one `index.html`. No dependencies, no build step, no tracking.
 - **Sound** — optional. Each ball has its own note on a pentatonic scale, synthesized in the browser. Off by default.
 - **OLED care** — optional, for screens that can burn in. See [Wall display](#wall-display).
 - **Wall link** — one button turns your current settings into a link that opens straight into picture mode, already running.
+- **Living clock** — optional. The time appears inside the board, drawn with the board's own cells: each digit is a shade of whoever owns that ground, so the war keeps running through it. Drawing only; the bounces never notice.
+- **Battle of the day** — optional. The date decides the seed, the territories, the palette and DRILL. A new one starts at midnight.
+- **Save picture** — saves the board as an image, about 4K on its long side. In picture mode, press and hold the board.
+- **Works offline** — after the first visit it opens without internet. Online, it always loads the newest version.
 
 ### Physics toggles
 
@@ -72,6 +76,9 @@ Games with EAT off don't end — the geometry is self-balancing (a smaller terri
 | **color dots / pickers** | change any territory's color live |
 | **OLED** | screen care on/off (hue drift, dimming, night ghost) |
 | **WALL LINK** | puts your settings in the URL and copies it |
+| **CLOCK** | the time, inside the board |
+| **DAILY** | battle of the day; changing territories, colors, DRILL, EAT or the seed leaves it |
+| **SAVE PICTURE** | high-resolution image; press and hold the board in picture mode |
 | **palettes** | Neon · Earth · Sunset · Ink (3+ territories) |
 
 ---
@@ -84,6 +91,8 @@ Games with EAT off don't end — the geometry is self-balancing (a smaller terri
 
 The screen is kept awake while it runs. Some browsers only allow that after a touch, so if yours dims, tap the board twice or set the device's auto-lock to Never. Sound always needs a tap, so it is not part of the link.
 
+The battle of the day starts the same for everyone on the same date. It plays out on a board shaped like each screen, so two devices only match if their boards have the same shape (outside picture mode they always do). Different browsers can also round the math differently, so two boards may drift apart as the hours pass.
+
 ### Link settings
 
 `index.html?wall=1&k=12&palette=ink&speed=1&oled=1`
@@ -95,7 +104,8 @@ The screen is kept awake while it runs. Some browsers only allow that after a to
 | `speed` | 0.5–6 |
 | `palette` | `neon`, `earth`, `sunset`, `ink` (3+ territories) |
 | `c` | custom colors, one hex per territory, separated by `-` |
-| `drill=1` `eat=1` `oled=1` | turn a toggle on |
+| `drill=1` `eat=1` `oled=1` `clock=1` | turn a toggle on |
+| `daily=1` | battle of the day (the date picks `k`, `palette`, `drill` and `c`) |
 
 ### OLED care
 
@@ -105,7 +115,7 @@ OLED pixels wear with the light they emit, so large flat areas left on for days 
 - **Dimming** — the board is drawn at 65% light.
 - **Night ghost** — from 00:00 to 06:00 it fades to 10%, just enough to see something alive in there. A tap wakes it for 60 seconds, then it fades back.
 
-It is drawing only: the physics and the seed are untouched. It reduces wear; it can't rule out burn-in.
+The clock moves a little every minute for the same reason. It is drawing only: the physics and the seed are untouched. It reduces wear; it can't rule out burn-in.
 
 Works as a kiosk on any tablet (Fully Kiosk Browser on Android, WebFrame on iPadOS) or on a Raspberry Pi + monitor in Chromium kiosk mode.
 
