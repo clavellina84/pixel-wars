@@ -123,7 +123,7 @@ If you make your own version, open a PR on the [original repo](https://github.co
 
 ## License
 
-MIT — do what you want, keep the credits. See `LICENSE`.
+MIT. Do what you want, keep the credits. The engine comes from Pong Wars, also MIT, © Koen van Gilst. See [LICENSE](LICENSE).
 
 ---
 
