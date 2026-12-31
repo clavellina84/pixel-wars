@@ -21,14 +21,19 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if(e.request.method !== 'GET' || url.origin !== location.origin) return;
-  const page = e.request.mode === 'navigate';
-  const key = page ? new URL('./', self.registration.scope).href : url.origin + url.pathname;
-  const net = fetch(page ? new Request(url.href, { cache: 'no-cache' }) : e.request).then(async res => {
-    if(res.ok){ const copy = res.clone(); const c = await caches.open(CACHE); await c.put(key, copy); }
-    return res;
-  });
-  const saved = () => caches.open(CACHE).then(c => c.match(key));
-  e.waitUntil(net.catch(() => {}));
+  const home = new URL(self.registration.scope);
+  // only the game itself shares one copy across links; anything else keeps its own
+  const page = url.pathname === home.pathname || url.pathname === home.pathname + 'index.html';
+  const key = page ? home.href : url.origin + url.pathname;
+  const net = fetch(page && e.request.mode === 'navigate' ? new Request(url.href, { cache: 'no-cache' }) : e.request);
+  // saving is a side job: if storage is full or fails, the page still loads from the network
+  const keep = net.then(res => {
+    if(!res.ok) return;
+    const copy = res.clone();
+    return caches.open(CACHE).then(c => c.put(key, copy));
+  }).catch(() => {});
+  const saved = () => caches.open(CACHE).then(c => c.match(key)).catch(() => undefined);
+  e.waitUntil(keep);
   e.respondWith((async () => {
     const slow = new Promise(r => setTimeout(r, 4000)).then(saved);
     try{ return (await Promise.race([net, slow])) || await net; }
