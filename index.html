@@ -92,7 +92,7 @@
        0 12px 30px -18px rgba(0,0,0,.9);
   }
   /* picture mode: only the board, filling the whole screen */
-  body.full{overflow:hidden;background:#000}
+  body.full{overflow:hidden;background:#000;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   body.full > *:not(#arena){display:none !important}
   #arena.full{
     position:fixed;inset:0;
@@ -196,6 +196,9 @@
   <button class="sw" id="swSound" aria-pressed="false">SOUND OFF</button>
   <button class="sw" id="swOled" aria-pressed="false" title="Hue drift + dimming + night ghost mode (tap to wake), for OLED screens">OLED OFF</button>
   <button class="sw" id="btnWall" title="Make a link that opens straight into picture mode with these settings">WALL LINK</button>
+  <button class="sw" id="swClock" aria-pressed="false" title="Show the time inside the board, drawn with its own cells">CLOCK OFF</button>
+  <button class="sw" id="swDaily" aria-pressed="false" title="One battle per date: changes at midnight">DAILY OFF</button>
+  <button class="sw" id="btnSave" title="Save the board as a high-resolution picture. In picture mode, press and hold the board">SAVE PICTURE</button>
 </div>
 
 <p id="wallMsg" role="status"></p>
@@ -258,6 +261,17 @@
   let absorb = false;         // EAT toggle — K>=4 only
   const seenCells = new Int32Array(8);
 
+  // DAILY: the date decides seed, territories, palette and DRILL; it changes at local midnight
+  let daily = false, dayNow = 0, beforeDaily = null;
+  const dayKey = () => { const d = new Date(); return d.getFullYear()*10000 + (d.getMonth()+1)*100 + d.getDate(); };
+  function applyDaily(){
+    dayNow = dayKey();
+    const r = mulberry32(dayNow ^ 0x5BD1E995);
+    K = 6 + Math.floor(r()*7);
+    loadPalette(Math.floor(r()*PALETTES.length));
+    drill = r() < 0.5; absorb = false;
+  }
+
   // seeded PRNG: every game can be replayed from its seed
   function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
   let seed = 0, rng = Math.random;
@@ -317,6 +331,7 @@
   let againTimer = 0;
   function reset(newSeed){
     clearTimeout(againTimer);
+    if(daily && newSeed === undefined) newSeed = dayNow;
     seed = (newSeed === undefined) ? ((Math.random()*9999)|0)+1 : newSeed;
     rng = mulberry32(seed);
     N = Math.round(24 + (K-2)*24/10);          // 24 (K=2) … 48 (K=12)
@@ -329,7 +344,7 @@
     layout();
     hist = []; elapsed = 0; tickAcc = 0; winnerShown = false;
     peak = 0;
-    document.getElementById('seedChip').textContent = 'SEED ' + seed;
+    document.getElementById('seedChip').textContent = daily ? 'DAILY ' + String(seed).slice(4,6) + '-' + String(seed).slice(6) : 'SEED ' + seed;
     document.getElementById('winner').style.display = 'none';
     document.getElementById('btnReset').style.display = 'none';
     buildScoreUI();
@@ -498,17 +513,72 @@
     cvs.width = Math.round(cssW*dpr); cvs.height = Math.round(cssH*dpr);
   }
 
+  // ============ LIVING CLOCK (drawing only: never touches the grid or the balls) ============
+  // The time is the board's own cells, each in a lighter or darker shade of whoever owns it.
+  let clockOn = false, clockDrawn = '';
+  const DIGITS = ['75557','26227','71747','71717','55711','74717','74757','71111','75757','75717'];
+  let use12 = false;
+  try{ use12 = !!new Intl.DateTimeFormat(undefined, { hour:'numeric' }).resolvedOptions().hour12; }catch(e){}
+  const clockText = () => {
+    const d = new Date(), h = use12 ? (d.getHours()%12 || 12) : d.getHours();
+    return [use12 ? String(h) : String(h).padStart(2,'0'), String(d.getMinutes()).padStart(2,'0')];
+  };
+  function clockMask(){
+    const [hh, mm] = clockText(), m = new Uint8Array(W*H);
+    const wide = hh.length*4 - 1 + 3 + 7;                        // HH:MM in one row, 5 tall
+    const s1 = Math.floor(Math.min(W*0.84/wide, H*0.5/5)), s2 = Math.floor(Math.min(W*0.84/7, H*0.6/11));
+    const stack = s2 > s1, z = Math.max(1, stack ? s2 : s1);
+    const cw = (stack ? 7 : wide)*z, ch = (stack ? 11 : 5)*z;
+    // it wanders a little every minute, so no cell carries the same digit all day
+    const min = Math.floor(Date.now()/60000);
+    const wob = (free, p, a) => Math.round(free/2 + Math.sin(min*2*Math.PI/p)*Math.min(free/2, a*z));
+    const x0 = wob(W-cw, 17, 1), y0 = wob(H-ch, 23, 2);
+    const put = (x, y) => { for(let b=0;b<z;b++) for(let a=0;a<z;a++){
+      const X = x0+x*z+a, Y = y0+y*z+b; if(X>=0 && Y>=0 && X<W && Y<H) m[Y*W+X] = 1; } };
+    const glyph = (d, x, y) => { for(let j=0;j<5;j++) for(let i=0;i<3;i++) if((+DIGITS[d][j] >> (2-i)) & 1) put(x+i, y+j); };
+    if(stack){
+      const two = (t, y) => { if(t.length === 1) glyph(+t, 2, y); else { glyph(+t[0], 0, y); glyph(+t[1], 4, y); } };
+      two(hh, 0); two(mm, 6);
+    } else {
+      let x = 0; for(const c of hh){ glyph(+c, x, 0); x += 4; }
+      put(x, 1); put(x, 3); x += 2;
+      for(const c of mm){ glyph(+c, x, 0); x += 4; }
+    }
+    return m;
+  }
+  // one direction for the whole clock (all darker or all lighter), whichever reads better on these
+  // colors; only a color too close to that end goes the other way
+  function shades(cols){
+    const L = cols.map(lum), dark = Math.min(...L) > 1 - Math.max(...L);
+    return cols.map((hex, t) => {
+      const to = (dark ? L[t] : 1 - L[t]) > 0.15 ? (dark ? 0 : 255) : (dark ? 255 : 0);
+      const n = parseInt(hex.slice(1), 16), f = v => Math.round(v + (to-v)*0.55);
+      return 'rgb('+f((n>>16)&255)+','+f((n>>8)&255)+','+f(n&255)+')';
+    });
+  }
+
   function draw(){
     if(!grid) return;
+    paint(ctx, cvs.width, cvs.height);
+    // smoothed brightness: 100% normal · 65% with OLED CARE · 10% "ghost" from 00:00 to 06:00
+    // (a tap wakes it for 60 s). Less light emitted = less wear; the war never stops.
+    bright += (targetBright() - bright) * 0.06;
+    if(bright < 0.995){ ctx.fillStyle = 'rgba(0,0,0,'+(1-bright).toFixed(3)+')'; ctx.fillRect(0,0,cvs.width,cvs.height); }
+  }
+
+  function paint(ctx, pw, ph){
     const FC = frameColors();
     const cellColor = t => FC ? FC[t] : teamColor(t);
-    const sx = cvs.width / W, sy = cvs.height / H, s = sx;
+    const sx = pw / W, sy = ph / H, s = sx;
     const Ex = new Int16Array(W+1), Ey = new Int16Array(H+1);
     for(let k=0;k<=W;k++) Ex[k] = Math.round(k*sx);
     for(let k=0;k<=H;k++) Ey[k] = Math.round(k*sy);
+    const mask = clockOn ? clockMask() : null;
+    let tint = null;
+    if(mask){ tint = shades(Array.from({ length:K }, (_, t) => cellColor(t))); clockDrawn = clockText().join(':'); }
     for(let y=0;y<H;y++){
       for(let x=0;x<W;x++){
-        ctx.fillStyle = cellColor(grid[y*W+x]);
+        ctx.fillStyle = mask && mask[y*W+x] ? tint[grid[y*W+x]] : cellColor(grid[y*W+x]);
         ctx.fillRect(Ex[x], Ey[y], Ex[x+1]-Ex[x], Ey[y+1]-Ey[y]);
       }
     }
@@ -525,10 +595,6 @@
       ctx.fillStyle = bc; ctx.fill();
       ctx.restore();
     }
-    // smoothed brightness: 100% normal · 65% with OLED CARE · 10% "ghost" from 00:00 to 06:00
-    // (a tap wakes it for 60 s). Less light emitted = less wear; the war never stops.
-    bright += (targetBright() - bright) * 0.06;
-    if(bright < 0.995){ ctx.fillStyle = 'rgba(0,0,0,'+(1-bright).toFixed(3)+')'; ctx.fillRect(0,0,cvs.width,cvs.height); }
   }
 
   // ============ SCORE / CLOCK ============
@@ -618,7 +684,7 @@
     const le = document.getElementById('leader');
     le.textContent = 'LEADER ' + (K===2 ? (lt===0?'A':'B') : NAMES[lt]) + ' ' + dom.toFixed(1) + '%';
     le.style.color = displayColor(teamColor(lt));
-    drawLive();
+    if(K === 2) drawLive();                       // hidden with 3+ territories: don't spend battery on it
     for(let t=0;t<K;t++) if(!winnerShown && counts[t] === W*H) showWinner(t);
   }
 
@@ -765,7 +831,7 @@
     // live sparkline with 2 sides only: there it is the only view of the back-and-forth;
     // with more territories it is noise, and the leaderboard + final chart cover it
     document.getElementById('liveChart').style.display = K===2 ? 'block' : 'none';
-    if(grid){ renderScore(); draw(); drawLive(); }
+    if(grid){ renderScore(); draw(); if(K === 2) drawLive(); }
   }
   document.getElementById('colA').addEventListener('input', e => { COL[0]=e.target.value; applyColors(); });
   document.getElementById('colB').addEventListener('input', e => { COL[1]=e.target.value; applyColors(); });
@@ -773,6 +839,7 @@
   document.getElementById('rank').addEventListener('input', e => {
     const inp = e.target;
     if(!inp.classList || !inp.classList.contains('rk-pick')) return;
+    leaveDaily();
     PALETTE[+inp.dataset.t] = inp.value;
     applyColors();
   });
@@ -785,6 +852,7 @@
   palettesEl.addEventListener('click', e => {
     const btn = e.target.closest('.pal');
     if(!btn) return;
+    leaveDaily();
     loadPalette(+btn.dataset.i);
     buildScoreUI();          // new names → new rows
     applyColors();
@@ -813,7 +881,8 @@
     if(!lastT) lastT = t;
     const dt = Math.min((t-lastT)/1000, 0.05);
     lastT = t;
-    if(!running){ if(Math.abs(targetBright()-bright) > 0.002) draw(); return; }
+    if(daily && dayKey() !== dayNow){ applyDaily(); syncSettingsUI(); reset(); applyColors(); }   // midnight: today's battle
+    if(!running){ if(Math.abs(targetBright()-bright) > 0.002 || (clockOn && clockText().join(':') !== clockDrawn)) draw(); return; }
     elapsed += dt;
 
     // 100 ticks/s like the original; VMAX (0.40) < BALL_R (0.5) → no tunneling.
@@ -885,12 +954,14 @@
     document.getElementById('swAbsorb').style.display = K >= 4 ? 'inline-block' : 'none';
   }
   terr.addEventListener('input', () => {
+    leaveDaily();
     K = parseInt(terr.value, 10);
     document.getElementById('terrVal').textContent = K;
     syncAbsorbUI();
     reset(); applyColors();
   });
   document.getElementById('swDrill').addEventListener('click', e => {
+    leaveDaily();
     drill = !drill;
     e.currentTarget.setAttribute('aria-pressed', drill);
     e.currentTarget.textContent = drill ? 'DRILL ON' : 'DRILL OFF';
@@ -908,6 +979,7 @@
     e.currentTarget.textContent = soundOn ? 'SOUND ON' : 'SOUND OFF';
   });
   document.getElementById('swAbsorb').addEventListener('click', e => {
+    leaveDaily();
     absorb = !absorb;
     e.currentTarget.setAttribute('aria-pressed', absorb);
     e.currentTarget.textContent = absorb ? 'EAT ON' : 'EAT OFF';
@@ -915,7 +987,7 @@
   syncAbsorbUI();
   document.getElementById('seedChip').addEventListener('click', () => {
     const v = prompt('Seed (1–9999):', seed);
-    if(v !== null && (+v|0) > 0){ reset(+v|0); applyColors(); }
+    if(v !== null && (+v|0) > 0){ leaveDaily(); reset(+v|0); applyColors(); }
   });
   // tapping the board = picture mode (enter/leave); pause lives on the button.
   // The world is rebuilt in the shape of the screen → new game on enter and on leave.
@@ -932,6 +1004,7 @@
     });
   }
   cvs.addEventListener('click', () => {
+    if(performance.now() - heldAt < 500) return;             // that was a press-and-hold, not a tap
     if(oledCare && isNight() && Date.now() > wakeUntil){ wakeUntil = Date.now() + 60000; return; }  // tap: wake for 60 s
     setFull(!fullMode);
   });
@@ -948,14 +1021,71 @@
 
   // ============ WALL LINK (settings live in the URL) ============
   // ?wall=1 opens straight into picture mode, running. Everything else is optional:
-  //   k=2..12 · speed=0.5..6 · palette=neon|earth|sunset|ink · drill=1 · eat=1 · oled=1
+  //   k=2..12 · speed=0.5..6 · palette=neon|earth|sunset|ink · drill=1 · eat=1 · oled=1 · clock=1
+  //   daily=1 (the date picks k, palette and drill)
   //   c=ccff00-ff00ff-… (one hex per territory, only when colors differ from the palette)
   // Sound is left out on purpose: browsers never allow it without a tap.
   const setSwitch = (id, label, on) => {
     const b = document.getElementById(id);
     b.setAttribute('aria-pressed', on); b.textContent = label + (on ? ' ON' : ' OFF');
   };
+  function syncSettingsUI(){
+    terr.value = K; document.getElementById('terrVal').textContent = K;
+    spd.value = speedMul; document.getElementById('spdVal').textContent = speedMul + 'x';
+    document.getElementById('colA').value = COL[0]; document.getElementById('colB').value = COL[1];
+    setSwitch('swDrill', 'DRILL', drill); setSwitch('swAbsorb', 'EAT', absorb); setSwitch('swOled', 'OLED', oledCare);
+    syncAbsorbUI();
+    setSwitch('swClock', 'CLOCK', clockOn); setSwitch('swDaily', 'DAILY', daily);
+  }
+  function keepSettings(){ beforeDaily = { K, palIdx, colors: PALETTE.slice(), drill, absorb }; }
+  function leaveDaily(){                          // any manual change means it is no longer today's battle
+    if(!daily) return;
+    daily = false; beforeDaily = null; setSwitch('swDaily', 'DAILY', false);
+    document.getElementById('seedChip').textContent = 'SEED ' + seed;
+  }
+  document.getElementById('swClock').addEventListener('click', () => {
+    clockOn = !clockOn; setSwitch('swClock', 'CLOCK', clockOn); draw();
+  });
+  document.getElementById('swDaily').addEventListener('click', () => {
+    if(!daily){ keepSettings(); daily = true; applyDaily(); }
+    else {
+      const p = beforeDaily; daily = false; beforeDaily = null;
+      if(p){ K = p.K; loadPalette(p.palIdx); p.colors.forEach((c,t) => { PALETTE[t] = c; }); drill = p.drill; absorb = p.absorb; }
+    }
+    syncSettingsUI(); reset(); applyColors();
+  });
+
+  // ============ SAVE PICTURE ============
+  // Repaints the board big (about 4K on the long side, whole pixels per cell) at full light.
+  function savePicture(){
+    const z = Math.max(1, Math.round(3840/Math.max(W, H))), c = document.createElement('canvas');
+    c.width = W*z; c.height = H*z;
+    paint(c.getContext('2d'), c.width, c.height);
+    const bin = atob(c.toDataURL('image/png').split(',')[1]), bytes = new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+    const file = new File([bytes], 'pixel-wars-' + seed + '-' + Math.floor(elapsed) + 's.png', { type:'image/png' });
+    // phones and tablets: the share sheet (Save Image). Elsewhere: a download.
+    if(matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({ files:[file] })){
+      navigator.share({ files:[file] }).catch(e => { if(e.name !== 'AbortError') download(file); });
+    } else download(file);
+  }
+  function download(file){
+    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+  document.getElementById('btnSave').addEventListener('click', savePicture);
+  // picture mode has no buttons, and leaving it starts a new game: press and hold saves the moment
+  let downAt = 0, downX = 0, downY = 0, heldAt = -1e9;
+  cvs.addEventListener('pointerdown', e => { downAt = performance.now(); downX = e.clientX; downY = e.clientY; });
+  cvs.addEventListener('pointerup', e => {
+    if(!fullMode || !downAt || performance.now() - downAt < 600 || Math.hypot(e.clientX-downX, e.clientY-downY) > 20) return;
+    heldAt = performance.now(); savePicture();
+  });
+  cvs.addEventListener('contextmenu', e => { if(fullMode) e.preventDefault(); });
+
   function wallQuery(){
+    if(daily) return '?wall=1&daily=1&speed='+speedMul + (oledCare ? '&oled=1' : '') + (clockOn ? '&clock=1' : '');
     const q = ['wall=1', 'k='+K, 'speed='+speedMul];
     const cur = []; for(let t=0;t<K;t++) cur.push(teamColor(t).slice(1));
     if(K > 2) q.push('palette='+PALETTES[palIdx][0].toLowerCase());
@@ -963,6 +1093,7 @@
     if(drill) q.push('drill=1');
     if(absorb && K >= 4) q.push('eat=1');
     if(oledCare) q.push('oled=1');
+    if(clockOn) q.push('clock=1');
     return '?' + q.join('&');
   }
   function readLink(){
@@ -978,11 +1109,9 @@
       if(/^[0-9a-f]{6}$/i.test(c)) (K === 2 ? COL : PALETTE)[t] = '#' + c.toLowerCase();
     });
     drill = q.get('drill') === '1'; absorb = q.get('eat') === '1'; oledCare = q.get('oled') === '1';
-    terr.value = K; document.getElementById('terrVal').textContent = K;
-    spd.value = speedMul; document.getElementById('spdVal').textContent = speedMul + 'x';
-    document.getElementById('colA').value = COL[0]; document.getElementById('colB').value = COL[1];
-    setSwitch('swDrill', 'DRILL', drill); setSwitch('swAbsorb', 'EAT', absorb); setSwitch('swOled', 'OLED', oledCare);
-    syncAbsorbUI();
+    clockOn = q.get('clock') === '1';
+    if(q.get('daily') === '1'){ keepSettings(); daily = true; applyDaily(); }
+    syncSettingsUI();
     return q.get('wall') === '1';
   }
   document.getElementById('btnWall').addEventListener('click', async () => {
@@ -1006,6 +1135,8 @@
     running = true; setWake(true);
     setFull(true);
   }
+  // works without internet after the first visit (see sw.js)
+  if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 </script>
 </body>
